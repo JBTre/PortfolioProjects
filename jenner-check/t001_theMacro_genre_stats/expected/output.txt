@@ -1,0 +1,10 @@
+                                                   The Jenner System               09:19 Tuesday, December 1, 2026     1
+
+                                                                       mean_
+                                           genre_          mean_       vote_
+                                           name         popularity    average
+
+                                           Action         107.500      7.225
+                                           Adventure      105.433      6.700
+                                           Foreign         20.600      6.950
+

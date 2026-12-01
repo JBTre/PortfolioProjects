@@ -1,0 +1,7 @@
+{
+  "bundle": "t001_theMacro_genre_stats",
+  "source_file": "JohnBlackFinalProject (1).sas",
+  "source_blob_sha": "e4df99a0a7c2bc497c32989f3b448e3481b952f6",
+  "source_commit": "97b3e9a6b0e4d3f0a3227d182d157b3524102192",
+  "notes": "theMacro run unmodified with the author's invocation appended; autoexec writes a small stand-in tmdb_5000_movies.csv (8 rows, same columns/genre JSON format) that the macro's PROC IMPORT reads."
+}

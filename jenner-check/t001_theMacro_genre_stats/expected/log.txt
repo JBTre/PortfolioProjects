@@ -1,0 +1,298 @@
+1          /* cap input rows for the captured run */
+2          options obs=100;
+NOTE: Option OBS changed to 100.
+3
+4          /* stand-in for tmdb_5000_movies.csv: same columns the macro reads (id, popularity, runtime, vote_average, genres) */
+5          filename tmdbcsv "./tmdb_5000_movies.csv";
+NOTE: Fileref TMDBCSV assigned to ./tmdb_5000_movies.csv.
+6          data _null_;
+7              file tmdbcsv;
+8              length line $300;
+9              input;
+10             line = _infile_;
+11             put line;
+12             datalines;
+22         ;
+23         run;
+NOTE: DATA _null_
+
+NOTE: Writing to fileref tmdbcsv (/tmp/work/r_7a2e6df19d2f419bb458b41f1d6c579a/tmdb_5000_movies.csv)
+NOTE: Processing inline DATALINES (9 lines)
+
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+24
+25
+26         %LET folder = <your_folder_path>;
+27
+28         /***********************************************************************/
+29         /* John Black: 5/10/2023                                                 					*/
+30         /* Title: STA 402/502 Project SAS Macro              					 */
+31         /* Purpose: Calculate and analyze popularity and     					  */
+32         /*          ratings for user-specified movie genres  					   */
+33         /*                                                    					    */
+34         /* Usage:                                              					     */
+35         /* 1. Set the folder path containing the datasets:   						  */
+36         /*                                                    						   */
+37         /*    %LET folder = <your_folder_path>;               						    */
+38         /*                                                     						     */
+39         /* 2. Run the entire SAS file to set up the macros and							  */
+40         /*    data sets.                                      							   */
+41         /*                                                     							    */
+42         /* 3. Invoke the macro in a new SAS Editor window:    								 */
+43         /*                                                     								  */
+44         /*  %theMacro(folder=<your_folder_path>,selectedGenres=%str("Genre1", "Genre2", ...));  */
+45         /*                                                     								   */
+46         /* Example Macro Invocation I used                     								  */
+47         /*                                                     								 */
+48         /*    %theMacro(folder=M:\STA402\Project\,            								*/
+49         /*    selectedGenres=%str("Action", "Adventure",      							   */
+50         /*    "Foreign"));                                    							  */
+51         /*                                                     							 */
+52         /********************************************************************************/
+53
+54
+55
+56         %macro theMacro(folder=, selectedGenres=);
+57         /* Import the data */
+58         proc import datafile="&folder.tmdb_5000_movies.csv"
+59             out=tmdb_movies dbms=csv replace;
+60             getnames=yes;
+61         run;
+62
+63         /* Extract the genres and put them in separate rows */
+64         data tmdb_genres_raw(keep=id genre_id genre_name);
+65             set tmdb_movies(rename=(genres=movie_genres));
+66             length genre_string $200;
+67             genre_count = countc(movie_genres, '{"id":') + 1;
+68
+69             do i = 1 to genre_count;
+70                 genre_info = scan(movie_genres, i, '{}');
+71
+72                 if not missing(genre_info) then do;
+73                     genre_start = find(genre_info, 'id":') + 4;
+74                     genre_end = find(genre_info, ',', genre_start);
+75                     genre_id = input(substr(genre_info, genre_start, genre_end - genre_start), 8.);
+76
+77                     name_start = find(genre_info, 'name": "') + 8;
+78                     name_end = find(genre_info, '"', name_start);
+79                     genre_name = substr(genre_info, name_start, name_end - name_start);
+80
+81                     output;
+82                 end;
+83             end;
+84         run;
+85
+86         /* Sort the raw dataset by genre_id */
+87         proc sort data=tmdb_genres_raw out=tmdb_genres_sorted;
+88             by genre_id;
+89         run;
+90
+91         /* Remove rows with missing genre_id and keep only unique genres */
+92         data tmdb_genres_unique(keep=genre_id genre_name);
+93             set tmdb_genres_sorted;
+94             by genre_id;
+95             if not missing(genre_id) and first.genre_id;
+96         run;
+97
+98         /*Create Genre_stats macro to calculate*/
+99         %macro genre_stats;
+100            proc sql;
+101                create table genre_stats as
+102                    select a.genre_name,
+103                        avg(b.popularity) as mean_popularity,
+104                        avg(b.vote_average) as mean_vote_average
+105                    from tmdb_genres_unique as a
+106                    left join tmdb_genres_raw as raw
+107                    on a.genre_id = raw.genre_id
+108                    left join tmdb_movies as b
+109                    on raw.id = b.id
+110                    where upcase(a.genre_name) in (%upcase(&selectedGenres)) /* Updated where clause */
+111                    group by a.genre_name
+112                    order by mean_popularity desc;
+113            quit;
+114        %mend genre_stats;
+115
+116        %genre_stats;
+117
+118        ods rtf file="ProjectGraphs.rtf";
+119        /* Print the genre statistics */
+120        proc print data=genre_stats noobs;
+121            var genre_name mean_popularity mean_vote_average;
+122        run;
+123
+124        /* Merge tmdb_genres_raw with tmdb_movies for the scatter plot */
+125        proc sql;
+126            create table merged_movies as
+127                select a.id, a.runtime, a.popularity, b.genre_name
+128                from tmdb_movies as a
+129                left join tmdb_genres_raw as b
+130                on a.id = b.id
+131                where upcase(b.genre_name) in (%upcase(&selectedGenres)); /* Updated where clause */
+132        quit;
+133
+134        /* Create a scatter plot of popularity by runtime for each genre */
+135        proc sgplot data=merged_movies;
+136            scatter x=runtime y=popularity / group=genre_name;
+137            xaxis label="Runtime (minutes)" min=50 max=250; /* Set the x-axis range */
+138            yaxis label="Popularity" min=0 max=300;         /* Set the y-axis range */
+139            title "Scatter Plot of Popularity by Runtime for Each Genre";
+140            keylegend / location=inside position=topright sortorder=descending;
+141        run;
+142
+143        /* Create a bar chart for mean popularity by genre */
+144        proc sgplot data=genre_stats;
+145            vbar genre_name / response=mean_popularity datalabel;
+146            xaxis label="Genre";
+147            yaxis label="Mean Popularity";
+148            title "Bar Chart of Mean Popularity by Genre";
+149            keylegend / location=inside position=topright sortorder=descending;
+150        run;
+151
+152        /* Create a bar chart for mean vote average (rating) by genre */
+153        proc sgplot data=genre_stats;
+154            vbar genre_name / response=mean_vote_average datalabel;
+155            xaxis label="Genre";
+156            yaxis label="Mean Vote Average (Rating)";
+157            title "Bar Chart of Mean Vote Average (Rating) by Genre";
+158            keylegend / location=inside position=topright sortorder=descending;
+159        run;
+160
+161        /* Create a scatter plot of mean vote average (rating) by mean popularity for each genre */
+162        proc sgplot data=genre_stats;
+163            scatter x=mean_popularity y=mean_vote_average / group=genre_name datalabel=genre_name;
+164            xaxis label="Mean Popularity";
+165            yaxis label="Mean Vote Average (Rating)";
+166            title "Scatter Plot of Mean Vote Average (Rating) by Mean Popularity for Each Genre";
+167            keylegend / location=inside position=topright sortorder=descending;
+168        run;
+169
+170        ods rtf close;
+171        run;
+172        %mend theMacro;
+173
+174
+175
+176
+177
+178        /* invocation, as described in the usage notes above */
+179        %theMacro(folder=./, selectedGenres=%str("Action", "Adventure", "Foreign"));
+NOTE: PROC IMPORT datafile=./tmdb_5000_movies.csv out=WORK.TMDB_MOVIES
+
+8 rows created in WORK.TMDB_MOVIES from ./tmdb_5000_movies.csv.
+NOTE: WORK.TMDB_MOVIES data set was successfully created.
+NOTE: DATA WORK.TMDB_GENRES_RAW
+
+NOTE: Variable genre_string is uninitialized.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+id=1 popularity=150.4 runtime=162 vote_average=7.2
+movie_genres=[{"id": 28, "name": "Action"}, {"id": 12, "name": "Adventure"}] genre_string= genre_count=25 i=26
+genre_info= genre_start=4 genre_end=0 genre_id=. name_start=8 name_end=0 genre_name= _ERROR_=1 _N_=1
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+id=2 popularity=98.1 runtime=120 vote_average=6.8 movie_genres=[{"id": 28, "name": "Action"}] genre_string=
+genre_count=13 i=14 genre_info= genre_start=4 genre_end=0 genre_id=. name_start=8 name_end=0 genre_name= _ERROR_=1 _N_=2
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+id=3 popularity=45.3 runtime=98 vote_average=5.9
+movie_genres=[{"id": 12, "name": "Adventure"}, {"id": 35, "name": "Comedy"}] genre_string= genre_count=25 i=26
+genre_info= genre_start=4 genre_end=0 genre_id=. name_start=8 name_end=0 genre_name= _ERROR_=1 _N_=3
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+id=4 popularity=12.7 runtime=105 vote_average=6.1 movie_genres=[{"id": 35, "name": "Comedy"}] genre_string=
+genre_count=13 i=14 genre_info= genre_start=4 genre_end=0 genre_id=. name_start=8 name_end=0 genre_name= _ERROR_=1 _N_=4
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+id=5 popularity=8.2 runtime=88 vote_average=7.5 movie_genres=[{"id": 10769, "name": "Foreign"}] genre_string=
+genre_count=13 i=14 genre_info= genre_start=4 genre_end=0 genre_id=. name_start=8 name_end=0 genre_name= _ERROR_=1 _N_=5
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+id=6 popularity=60.9 runtime=140 vote_average=7.9
+movie_genres=[{"id": 28, "name": "Action"}, {"id": 18, "name": "Drama"}] genre_string= genre_count=24 i=25 genre_info=
+genre_start=4 genre_end=0 genre_id=. name_start=8 name_end=0 genre_name= _ERROR_=1 _N_=6
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+id=7 popularity=33 runtime=110 vote_average=6.4
+movie_genres=[{"id": 18, "name": "Drama"}, {"id": 10769, "name": "Foreign"}] genre_string= genre_count=24 i=25
+genre_info= genre_start=4 genre_end=0 genre_id=. name_start=8 name_end=0 genre_name= _ERROR_=1 _N_=7
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+NOTE: Invalid third argument to function SUBSTR.
+id=8 popularity=120.6 runtime=150 vote_average=7
+movie_genres=[{"id": 12, "name": "Adventure"}, {"id": 28, "name": "Action"}] genre_string= genre_count=25 i=26
+genre_info= genre_start=4 genre_end=0 genre_id=. name_start=8 name_end=0 genre_name= _ERROR_=1 _N_=8
+
+NOTE: There were 8 observations read from the data set WORK.TMDB_MOVIES.
+NOTE: The data set WORK.TMDB_GENRES_RAW has 34 observations and 3 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC SORT data=WORK.TMDB_GENRES_RAW
+
+NOTE: There were 34 observations read from the data set WORK.TMDB_GENRES_RAW.
+NOTE: The data set WORK.TMDB_GENRES_SORTED has 34 observations and 3 variables.
+NOTE: PROC SORT statement used.
+NOTE: DATA WORK.TMDB_GENRES_UNIQUE
+
+
+NOTE: There were 34 observations read from the data set WORK.TMDB_GENRES_SORTED.
+NOTE: The data set WORK.TMDB_GENRES_UNIQUE has 5 observations and 2 variables.
+NOTE: DATA elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC SQL 
+
+NOTE: Table WORK.GENRE_STATS created, with 3 rows and 3 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC PRINT data=WORK.GENRE_STATS
+
+NOTE: PROC PRINT completed: 3 observations printed, 3 variables
+
+NOTE: There were 3 observations read from the data set WORK.GENRE_STATS.
+NOTE: PROC PRINT elapsed:
+  wall  0.00 seconds
+  cpu   0.00 seconds
+NOTE: PROC SQL 
+
+NOTE: Table WORK.MERGED_MOVIES created, with 9 rows and 4 columns.
+NOTE: PROC SQL statement used.
+NOTE: PROC SGPLOT data=WORK.MERGED_MOVIES
+
+NOTE: PROC SGPLOT output written to: ./ods_output/sgplot.svg
+NOTE: PROC SGPLOT data=WORK.GENRE_STATS
+
+NOTE: PROC SGPLOT output written to: ./ods_output/sgplot1.svg
+NOTE: PROC SGPLOT data=WORK.GENRE_STATS
+
+NOTE: PROC SGPLOT output written to: ./ods_output/sgplot2.svg
+NOTE: PROC SGPLOT data=WORK.GENRE_STATS
+
+NOTE: PROC SGPLOT output written to: ./ods_output/sgplot3.svg
+NOTE: ODS RTF: wrote report to /tmp/work/r_7a2e6df19d2f419bb458b41f1d6c579a/ProjectGraphs.rtf.
